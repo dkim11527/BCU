@@ -11,21 +11,71 @@ jobs:
     runs-on: windows-2022
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '8.0.x'
+
+      - uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
 
       - name: Extract source
         shell: pwsh
         run: |
-          Expand-Archive -Path "BCU-6.3-Windows11-DeepSearch-source.zip" -DestinationPath "build"
+          Expand-Archive -Path "BCU-6.3-Windows11-DeepSearch-source.zip" -DestinationPath "build" -Force
+
+      - name: Configure .NET SDK
+        shell: pwsh
+        working-directory: build/Bulk-Crap-Uninstaller-6.3
+        run: |
+          dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature --force
+          dotnet --version
+          MSBuild.exe -version
 
       - name: Compile BCU
-        shell: cmd
+        shell: pwsh
         working-directory: build/Bulk-Crap-Uninstaller-6.3
-        run: Build-Windows11.cmd
+        run: |
+          $output = Join-Path $PWD "bin\Windows11-x64"
+
+          $projects = @(
+            "BCU-console",
+            "OculusHelper",
+            "ScriptHelper",
+            "SteamHelper",
+            "StoreAppHelper",
+            "UninstallerAutomatizer",
+            "UniversalUninstaller",
+            "WinUpdateHelper",
+            "BulkCrapUninstaller"
+          )
+
+          foreach ($project in $projects) {
+            Write-Host "Building $project"
+
+            & MSBuild.exe "source\$project\$project.csproj" `
+              /restore `
+              /t:Publish `
+              /p:Configuration=Release `
+              /p:Platform=x64 `
+              /p:RuntimeIdentifier=win-x64 `
+              /p:SelfContained=true `
+              /p:PublishSingleFile=false `
+              /p:PublishTrimmed=false `
+              /p:PublishReadyToRun=false `
+              "/p:PublishDir=$output" `
+              /verbosity:minimal
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "Build failed: $project"
+            }
+          }
+
+          if (!(Test-Path "$output\BCUninstaller.exe")) {
+            throw "BCUninstaller.exe not found"
+          }
 
       - name: Upload compiled program
         uses: actions/upload-artifact@v4
